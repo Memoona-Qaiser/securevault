@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { api, setToken, uploadFile, downloadFile } from './api';
 import * as C from './crypto';
+import zxcvbn from 'zxcvbn';
 import './index.css';
 
 // Strong password rule: 8+ characters, lowercase, uppercase, number, symbol
@@ -27,6 +28,22 @@ function generatePassword(n = 16) {
     [chars[i], chars[j]] = [chars[j], chars[i]];
   }
   return chars.join('');
+}
+function StrengthMeter({ password }) {
+  if (!password) return null;
+  const r = zxcvbn(password.slice(0, 100));
+  const labels = ['Very weak', 'Weak', 'Okay', 'Good', 'Strong'];
+  const colors = ['#d93a3a', '#e8702a', '#e0b100', '#3b82f6', '#0e9f6e'];
+  return (
+    <div style={{ width: '100%' }}>
+      <div style={{ height: 8, borderRadius: 99, background: '#d9e2f5', overflow: 'hidden' }}>
+        <div style={{ width: (r.score + 1) * 20 + '%', height: '100%', background: colors[r.score], transition: 'width .25s' }} />
+      </div>
+      <small style={{ color: colors[r.score] }}>
+        {labels[r.score]}{r.feedback.warning ? ': ' + r.feedback.warning : ''}
+      </small>
+    </div>
+  );
 }
 
 const Logo = () => (
@@ -95,6 +112,7 @@ function Login({ onDone }) {
             {passwordIssues(pw).length ? 'Still needed: ' + passwordIssues(pw).join(', ') : 'Password is strong ✔'}
           </p>
         )}
+                {signup && <StrengthMeter password={pw} />}
         {signup && <input type="password" placeholder="Confirm master password" value={pw2} onChange={(e) => setPw2(e.target.value)} required />}
         {signup && <p className="note">If you forget your master password, it cannot be recovered.</p>}
         <p className="err">{err}</p>
@@ -115,6 +133,7 @@ function Vault({ encKey, onLock }) {
   const [shown, setShown] = useState({});
   const [link, setLink] = useState('');
   const [msg, setMsg] = useState('');
+    const [editId, setEditId] = useState(null);
     const [files, setFiles] = useState([]);
   const [preview, setPreview] = useState(null);
   const [fmsg, setFmsg] = useState('');
@@ -197,15 +216,22 @@ function Vault({ encKey, onLock }) {
     if (m.length) return setMsg('Password is not strong enough. It needs: ' + m.join(', '));
     const n = await C.pwnedCount(f.pass);
     if (n > 0 && !confirm(`This password has appeared in ${n} data breaches. Save it anyway?`)) return;
-    await api('/vault', 'POST', {
+       const body = {
       site_name: f.site,
       username_blob: await C.encrypt(encKey, f.user),
       password_blob: await C.encrypt(encKey, f.pass),
-    });
+    };
+    if (editId) await api('/vault/' + editId, 'PUT', body);
+    else await api('/vault', 'POST', body);
+    setEditId(null);
     setF(empty);
     load();
   }
-  async function del(id) { await api('/vault/' + id, 'DELETE'); load(); }
+    async function del(id) {
+    await api('/vault/' + id, 'DELETE');
+    if (editId === id) { setEditId(null); setF(empty); }
+    load();
+  }
   async function share(it) {
     const { blob, key } = await C.makeShare(it.pass);
     const { id } = await api('/share', 'POST', { encrypted_blob: blob, one_time: true });
@@ -223,7 +249,9 @@ function Vault({ encKey, onLock }) {
         <input placeholder="Username" value={f.user} onChange={(e) => setF({ ...f, user: e.target.value })} />
         <input placeholder="Password" value={f.pass} onChange={(e) => setF({ ...f, pass: e.target.value })} required />
         <button type="button" className="btn sec" onClick={() => setF({ ...f, pass: generatePassword() })}>Generate</button>
-        <button className="btn">Save</button>
+                <button className="btn">{editId ? 'Update' : 'Save'}</button>
+        {editId && <button type="button" className="btn sec" onClick={() => { setEditId(null); setF(empty); }}>Cancel</button>}
+              <StrengthMeter password={f.pass} />
       </form>
       {msg && <p className="err">{msg}</p>}
       {link && (
@@ -241,6 +269,7 @@ function Vault({ encKey, onLock }) {
             <code>{shown[it.id] ? it.pass : '••••••••'}</code>
             <button className="btn sec" onClick={() => setShown({ ...shown, [it.id]: !shown[it.id] })}>{shown[it.id] ? 'Hide' : 'Show'}</button>
             <button className="btn sec" onClick={() => share(it)}>Share</button>
+                        <button className="btn sec" onClick={() => { setF({ site: it.site, user: it.user, pass: it.pass }); setEditId(it.id); window.scrollTo({ top: 0, behavior: 'smooth' }); }}>Edit</button>
             <button className="btn sec" onClick={() => del(it.id)}>Delete</button>
           </div>
         ))}

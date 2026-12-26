@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { api, setToken } from './api';
+import { api, setToken, uploadFile, downloadFile } from './api';
 import * as C from './crypto';
 import './index.css';
 
@@ -115,6 +115,59 @@ function Vault({ encKey, onLock }) {
   const [shown, setShown] = useState({});
   const [link, setLink] = useState('');
   const [msg, setMsg] = useState('');
+    const [files, setFiles] = useState([]);
+  const [preview, setPreview] = useState(null);
+  const [fmsg, setFmsg] = useState('');
+  const MAX_MB = 20;
+
+  async function loadFiles() {
+    const rows = await api('/files');
+    setFiles(await Promise.all(rows.map(async (r) => ({
+      id: r.id,
+      meta: r.meta_blob,
+      ...(await C.readMeta(encKey, r.meta_blob)),
+    }))));
+  }
+  useEffect(() => { loadFiles().catch(() => {}); }, []);
+
+  // Free the decrypted file from memory when it is closed or the vault locks
+  useEffect(() => () => { if (preview) URL.revokeObjectURL(preview.url); }, [preview]);
+
+  async function onPick(e) {
+    const file = e.target.files[0];
+    e.target.value = '';
+    if (!file) return;
+    if (file.size > MAX_MB * 1024 * 1024) return setFmsg('File is too large (max ' + MAX_MB + ' MB).');
+    const ok = ['image/', 'audio/', 'video/', 'application/pdf'].some((t) => file.type.startsWith(t));
+    if (!ok) return setFmsg('Only pictures, audio, video and PDF files are allowed.');
+    try {
+      setFmsg('Encrypting and uploading...');
+      const { bytes, meta } = await C.encryptFile(encKey, file);
+      await uploadFile(bytes, meta);
+      setFmsg('');
+      loadFiles();
+    } catch (err) {
+      setFmsg(err.message);
+    }
+  }
+
+  async function openFile(f) {
+    try {
+      setFmsg('Decrypting...');
+      const bytes = await downloadFile(f.id);
+      const { blob } = await C.decryptFile(encKey, f.meta, bytes);
+      setPreview({ url: URL.createObjectURL(blob), type: f.type, name: f.name });
+      setFmsg('');
+    } catch (err) {
+      setFmsg(err.message);
+    }
+  }
+
+  async function delFile(id) {
+    await api('/files/' + id, 'DELETE');
+    setPreview(null);
+    loadFiles();
+  }
 
   async function load() {
     const rows = await api('/vault');
@@ -191,6 +244,41 @@ function Vault({ encKey, onLock }) {
             <button className="btn sec" onClick={() => del(it.id)}>Delete</button>
           </div>
         ))}
+      </div>
+            <div className="panel">
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <h3 style={{ margin: 0 }}>Encrypted files</h3>
+          <label className="btn">
+            Upload file
+            <input type="file" hidden onChange={onPick} />
+          </label>
+        </div>
+        <p className="note" style={{ marginTop: 12 }}>
+          Pictures, audio, video and PDF up to {MAX_MB} MB. Files are encrypted in your browser before they are uploaded.
+        </p>
+        {fmsg && <p className="err">{fmsg}</p>}
+        {files.length === 0 && <p className="note">No files yet.</p>}
+        {files.map((f) => (
+          <div className="item" key={f.id}>
+            <div className="ico">{f.type.startsWith('image/') ? 'P' : f.type.startsWith('audio/') ? 'A' : f.type.startsWith('video/') ? 'V' : 'D'}</div>
+            <div className="grow"><b>{f.name}</b><small>{(f.size / 1024).toFixed(0)} KB</small></div>
+            <button className="btn sec" onClick={() => openFile(f)}>Open</button>
+            <button className="btn sec" onClick={() => delFile(f.id)}>Delete</button>
+          </div>
+        ))}
+        {preview && (
+          <div className="preview">
+            <b>{preview.name}</b>
+            {preview.type.startsWith('image/') && <img src={preview.url} alt={preview.name} />}
+            {preview.type.startsWith('audio/') && <audio controls src={preview.url} />}
+            {preview.type.startsWith('video/') && <video controls src={preview.url} />}
+            {preview.type === 'application/pdf' && <p className="note">PDF cannot be previewed here. Use Save.</p>}
+            <div className="row">
+              <a className="btn sec" href={preview.url} download={preview.name}>Save to computer</a>
+              <button className="btn sec" onClick={() => setPreview(null)}>Close</button>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

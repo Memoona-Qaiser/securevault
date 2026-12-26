@@ -59,3 +59,36 @@ export function randomPassword(n = 18) {
   const a = crypto.getRandomValues(new Uint32Array(n));
   return [...a].map((x) => set[x % set.length]).join('');
 }
+// ---------- File encryption ----------
+// Each file gets its own random key. The file key is stored inside the encrypted metadata,
+// so only someone with the master password (encKey) can open it.
+export async function encryptFile(encKey, file) {
+  const fileKey = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+  const data = new Uint8Array(await file.arrayBuffer());
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const ct = new Uint8Array(await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, fileKey, data));
+  const bytes = new Uint8Array(12 + ct.length);
+  bytes.set(iv);
+  bytes.set(ct, 12);
+  const rawKey = b64(await crypto.subtle.exportKey('raw', fileKey));
+  const meta = await encrypt(encKey, JSON.stringify({
+    name: file.name,
+    type: file.type || 'application/octet-stream',
+    size: file.size,
+    key: rawKey,
+  }));
+  return { bytes, meta };
+}
+
+export async function readMeta(encKey, metaBlob) {
+  const m = JSON.parse(await decrypt(encKey, metaBlob));
+  return { name: m.name, type: m.type, size: m.size };
+}
+
+export async function decryptFile(encKey, metaBlob, bytes) {
+  const m = JSON.parse(await decrypt(encKey, metaBlob));
+  const fileKey = await crypto.subtle.importKey('raw', unb64(m.key), 'AES-GCM', false, ['decrypt']);
+  const all = new Uint8Array(bytes);
+  const pt = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: all.slice(0, 12) }, fileKey, all.slice(12));
+  return { blob: new Blob([pt], { type: m.type }), name: m.name, type: m.type };
+}

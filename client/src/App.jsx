@@ -138,7 +138,11 @@ function Vault({ encKey, onLock }) {
   const [preview, setPreview] = useState(null);
   const [fmsg, setFmsg] = useState('');
   const MAX_MB = 20;
-
+  const [activity, setActivity] = useState([]);
+  async function loadActivity() {
+    try { setActivity(await api('/activity')); } catch { /* ignore */ }
+  }
+  useEffect(() => { loadActivity(); }, []);
   async function loadFiles() {
     const rows = await api('/files');
     setFiles(await Promise.all(rows.map(async (r) => ({
@@ -308,6 +312,22 @@ function Vault({ encKey, onLock }) {
             </div>
           </div>
         )}
+      </div>
+            <div className="panel">
+        <div className="row" style={{ justifyContent: 'space-between', alignItems: 'center' }}>
+          <h3 style={{ margin: 0 }}>Recent activity</h3>
+          <button className="btn sec" onClick={loadActivity}>Refresh</button>
+        </div>
+        {activity.length === 0 && <p className="note">No activity yet.</p>}
+        {activity.map((a, i) => (
+          <div className="item" key={i}>
+            <div className="ico">{a.action === 'login' ? '✓' : '!'}</div>
+            <div className="grow">
+              <b>{a.action === 'login' ? 'Successful login' : 'Failed login attempt'}</b>
+              <small>{new Date(a.created_at.replace(' ', 'T') + 'Z').toLocaleString()} · IP {a.ip_address}</small>
+            </div>
+          </div>
+        ))}
       </div>
     </div>
   );
